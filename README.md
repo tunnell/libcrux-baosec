@@ -96,16 +96,19 @@ reads the kernel's SRAM table before the run, inside that thread at its end, and
 Each row is one build, with only the program's opt-level changed; LTO, codegen-units 1 and panic
 abort stay. Times are means of 20 runs in ms, each with an sd of 0.06 ms or less.
 
-| opt-level | Code runs from | Program | X25519 (ms) | ML-KEM-768 keygen (ms) | encaps (ms) | decaps (ms) | SRAM for the run |
-|:---|:---|---:|---:|---:|---:|---:|---:|
-| 0 | SRAM, swap program | 720 KB | 60.82 | 86.23 | 92.96 | 102.23\* | 136 KiB |
-| 1 | RRAM | 361 KB | 31.48 | 29.23 | 30.64 | 31.66 | 28 KiB |
-| 2 | RRAM | 470 KB | 33.75 | 7.68 | 8.84 | 9.68 | 40 KiB |
-| 3 | SRAM, swap program | 575 KB | 22.79 | 5.03 | 5.62 | 6.37 | 28 KiB |
-| "s", as built | RRAM | 303 KB | 33.53 | 10.95 | 12.02 | 13.80 | 32 KiB |
-| "z" | RRAM | 234 KB | 31.97 | 19.44 | 20.80 | 23.29 | 52 KiB |
+| Opt-level | Code runs from | Program [KB] | X25519 [ms] | ML-KEM-768 keygen [ms] | ML-KEM-768 encaps [ms] | ML-KEM-768 decaps [ms] | Total [ms] | SRAM for the run [KiB] |
+|:---|:---|---:|---:|---:|---:|---:|---:|---:|
+| 0\* | SRAM, swap program | 720 | 60.83 | 86.23 | 92.96 | 102.23 | 342.24 | 136 |
+| 1 | RRAM | 361 | 31.48 | 29.23 | 30.64 | 31.66 | 123.01 | 28 |
+| 2 | RRAM | 470 | 33.75 | 7.68 | 8.84 | 9.67 | 59.94 | 40 |
+| 3 | SRAM, swap program | 575 | 22.79 | 5.03 | 5.62 | 6.37 | 39.81 | 28 |
+| "s", as built | RRAM | 303 | 33.53 | 10.95 | 12.02 | 13.80 | 70.30 | 32 |
+| "z" | RRAM | 234 | 31.97 | 19.44 | 20.80 | 23.29 | 95.49 | 52 |
 
-\* Mean of 19 runs. In the 20th, pages were swapped out and decaps took 192.9 ms.
+Total is the mean of each run's X25519, keygen, encaps and decaps added together, so it can
+differ by 0.01 ms from the sum of the rounded columns.
+
+\* Level 0: means of 19 runs. In the 20th, pages were swapped out and decaps took 192.9 ms.
 
 SRAM for the run is the thread running X25519 and ML-KEM-768 less an empty thread, by the
 kernel's count in 4 KiB pages; the thread gives it all back at its end. Levels 3 and 0 do not
