@@ -1,6 +1,10 @@
 use core::fmt::Write;
 use std::hint::black_box;
+#[cfg(not(target_os = "xous"))]
 use std::time::Instant;
+
+#[cfg(target_os = "xous")]
+use bio_clock::Instant;
 
 use libcrux_curve25519::ecdh_api::EcdhArrayref;
 use libcrux_curve25519::{DK_LEN, EK_LEN, SS_LEN, X25519};
@@ -96,25 +100,104 @@ fn main() {
 /// port gets it again for each key pressed in a terminal there.
 #[cfg(target_os = "xous")]
 fn main() {
+    // Made before the first reading, so that no reading allocates.
+    let mut page = Box::new(xous::PageBuf::new());
+    let at_start = sram_kib(&mut page);
     let xns = xous_names::XousNames::new().unwrap();
     let gfx = ux_api::service::gfx::Gfx::new(&xns).unwrap();
     let usb = usb_bao1x::UsbHid::new();
+    bio_clock::start().expect("BIO pages held by another process");
+    let hz = bio_clock::measured_hz();
     loop {
         let mut out = String::from("\r\nlibcrux on Baochip-1x\r\n");
-        let (x25519, mlkem768) = run(&mut out);
-        let sram = sram_kib();
-        if let Some((all, this)) = sram {
-            write!(
-                out,
-                "SRAM: {all} of 2048 KiB in use, {this} KiB by this program\r\n"
-            )
-            .unwrap();
-        }
+        write!(out, "BIO clock: {hz} Hz by the system timer\r\n").unwrap();
+        let before = sram_kib(&mut page);
+        let ((), empty) = on_new_thread(&mut page, &mut out, |_| ());
+        let ((x25519, mlkem768), thread) = on_new_thread(&mut page, &mut out, run);
+        let sram = sram_kib(&mut page);
+        write_sram(&mut out, "SRAM at start of main", at_start);
+        write_sram(&mut out, "SRAM", sram);
+        write_change(
+            &mut out,
+            "Start of main to before the run",
+            at_start,
+            before,
+        );
+        write_change(&mut out, "Before to after the run", before, sram);
+        write_change(&mut out, "Empty thread while it ran", empty[0], empty[1]);
+        write_change(&mut out, "Empty thread at its end", empty[1], empty[2]);
+        write_change(
+            &mut out,
+            "Thread of the run while it ran",
+            thread[0],
+            thread[1],
+        );
+        write_change(
+            &mut out,
+            "Thread of the run at its end",
+            thread[1],
+            thread[2],
+        );
         out.push_str("done\r\n");
         show(&gfx, &out, x25519, mlkem768, sram);
         send(&usb, &out);
         usb.serial_wait_ascii(None);
     }
+}
+
+/// KiB of SRAM in use by all processes and by this one.
+#[cfg(target_os = "xous")]
+type Sram = Option<(u32, u32)>;
+
+/// Runs `work` on a new thread and reads the table in it right after
+/// `work`, while the thread's stack is mapped. The stack's pages get
+/// memory when first touched and lose it when the thread ends.
+#[cfg(target_os = "xous")]
+fn on_new_thread<T: Send>(
+    page: &mut xous::PageBuf,
+    out: &mut String,
+    work: impl FnOnce(&mut String) -> T + Send,
+) -> (T, [Sram; 3]) {
+    let before = sram_kib(page);
+    let (result, during) = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn_scoped(scope, || {
+                let result = work(out);
+                (result, sram_kib(page))
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+    (result, [before, during, sram_kib(page)])
+}
+
+#[cfg(target_os = "xous")]
+fn write_sram(out: &mut String, name: &str, sram: Sram) {
+    match sram {
+        Some((all, this)) => write!(
+            out,
+            "{name}: {all} of 2048 KiB in use, {this} KiB by this program\r\n"
+        ),
+        None => write!(out, "{name}: no reading\r\n"),
+    }
+    .unwrap();
+}
+
+#[cfg(target_os = "xous")]
+fn write_change(out: &mut String, name: &str, from: Sram, to: Sram) {
+    match (from, to) {
+        (Some((all0, this0)), Some((all1, this1))) => {
+            let (all, this) = (all1 as i32 - all0 as i32, this1 as i32 - this0 as i32);
+            write!(
+                out,
+                "{name}: {all:+} KiB in all, {this:+} KiB by this program\r\n"
+            )
+        }
+        _ => write!(out, "{name}: no reading\r\n"),
+    }
+    .unwrap();
 }
 
 /// ML-KEM-768's times and secret, then X25519's, then the SRAM in use, in
@@ -144,7 +227,8 @@ fn show(
                     .strip_prefix(": ")?
                     .strip_suffix("ms")
             })
-            .unwrap_or("-")
+            .and_then(|ms| ms.parse::<f64>().ok())
+            .map_or("-".to_string(), |ms| format!("{ms:.1}"))
     };
     let (keygen, encaps, decaps) = (
         ms("ML-KEM-768 keygen"),
@@ -184,11 +268,11 @@ fn send(usb: &usb_bao1x::UsbHid, text: &str) {
 }
 
 /// SRAM in use, in KiB, by all processes and by this one, from the
-/// kernel's table (xous-core kernel/src/syscall.rs, DebugFreeMem): a line
-/// "PID <n>: <k> k <name>" per process, then "<k> k total".
+/// kernel's table, the one `test freemem` prints (xous-core
+/// kernel/src/syscall.rs, DebugFreeMem): a line "PID <n>: <k> k <name>"
+/// per process, then "<k> k total". Allocates nothing.
 #[cfg(target_os = "xous")]
-fn sram_kib() -> Option<(u32, u32)> {
-    let mut page = Box::new(xous::PageBuf::new());
+fn sram_kib(page: &mut xous::PageBuf) -> Sram {
     page.clear();
     xous::rsyscall(xous::SysCall::PlatformSpecific(
         1,
@@ -200,14 +284,116 @@ fn sram_kib() -> Option<(u32, u32)> {
         0,
     ))
     .ok()?;
-    let pid = format!("{}:", xous::process::id());
+    let pid = xous::process::id();
     let (mut all, mut this) = (None, None);
     for row in page.as_str().lines() {
-        match row.split_whitespace().collect::<Vec<_>>()[..] {
-            [kib, "k", "total"] => all = kib.parse().ok(),
-            ["PID", n, kib, "k", ..] if n == pid => this = kib.parse().ok(),
+        let mut words = row.split_whitespace();
+        match (words.next(), words.next(), words.next(), words.next()) {
+            (Some(kib), Some("k"), Some("total"), None) => all = kib.parse().ok(),
+            (Some("PID"), Some(n), Some(kib), Some("k"))
+                if n.strip_suffix(':').map(str::parse) == Some(Ok(pid)) =>
+            {
+                this = kib.parse().ok()
+            }
             _ => {}
         }
     }
     Some((all?, this?))
+}
+
+/// A clock from BIO core 0's cycle counter x31 (30 bits, at fclk). The
+/// core waits for a word in FIFO0 and answers with x31 in FIFO1. In the
+/// baosec-lite image no process maps the BIO, so this one maps it.
+#[cfg(target_os = "xous")]
+mod bio_clock {
+    use std::sync::atomic::{AtomicPtr, Ordering};
+    use std::time::Duration;
+
+    use bao1x_api::bio_code;
+
+    // utralib 0.1.27 bao1x: HW_BIO_BDMA_BASE, HW_BIO_IMEM0_MEM, and the
+    // word offsets of SFR_CTRL, SFR_FLEVEL, SFR_TXF0, SFR_RXF1, SFR_FIFO_CLR.
+    const BIO: usize = 0x5012_4000;
+    const IMEM0: usize = 0x5012_5000;
+    const CTRL: usize = 0;
+    const FLEVEL: usize = 3;
+    const TXF0: usize = 4;
+    const RXF1: usize = 9;
+    const FIFO_CLR: usize = 18;
+    /// Core 0's enable, restart and divider restart bits in SFR_CTRL.
+    const CORE0: u32 = 0x111;
+    /// fclk: boot1 sets the PLL to 700 MHz and fclk's divider to 0x7f.
+    const HZ: u64 = 350_000_000;
+    const MASK: u32 = 0x3fff_ffff;
+
+    static REGS: AtomicPtr<u32> = AtomicPtr::new(std::ptr::null_mut());
+
+    #[rustfmt::skip]
+    bio_code!(stamp_code, BIO_STAMP_START, BIO_STAMP_END,
+        "10:",
+        "mv x5, x16",
+        "mv x17, x31",
+        "j 10b"
+    );
+
+    pub fn start() -> Result<(), xous::Error> {
+        let rw = xous::MemoryFlags::R | xous::MemoryFlags::W;
+        let regs = xous::map_memory(xous::MemoryAddress::new(BIO), None, 4096, rw)?;
+        let imem = xous::map_memory(xous::MemoryAddress::new(IMEM0), None, 4096, rw)?;
+        let (regs, imem) = (regs.as_mut_ptr() as *mut u32, imem.as_mut_ptr() as *mut u32);
+        unsafe {
+            let ctrl = regs.add(CTRL);
+            ctrl.write_volatile(ctrl.read_volatile() & !CORE0);
+            for (i, word) in stamp_code().0.as_chunks::<4>().0.iter().enumerate() {
+                imem.add(i).write_volatile(u32::from_le_bytes(*word));
+            }
+            regs.add(FIFO_CLR).write_volatile(0b0011);
+            ctrl.write_volatile(ctrl.read_volatile() | CORE0);
+        }
+        REGS.store(regs, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn cycles() -> u32 {
+        let regs = REGS.load(Ordering::Relaxed);
+        assert!(!regs.is_null(), "bio_clock::start not called");
+        unsafe {
+            regs.add(TXF0).write_volatile(0);
+            let mut spins = 0u32;
+            while (regs.add(FLEVEL).read_volatile() >> 4) & 0xf == 0 {
+                spins += 1;
+                assert!(spins < 1_000_000, "BIO core 0 does not answer");
+            }
+            regs.add(RXF1).read_volatile() & MASK
+        }
+    }
+
+    /// BIO cycles per second over about one second of the system timer,
+    /// busy, so that a wfi cannot stop either clock.
+    pub fn measured_hz() -> u64 {
+        let (t, c) = (std::time::Instant::now(), cycles());
+        let ms = loop {
+            let ms = t.elapsed().as_millis() as u64;
+            if ms >= 1000 {
+                break ms;
+            }
+        };
+        let n = cycles().wrapping_sub(c) & MASK;
+        n as u64 * 1000 / ms
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct Instant(u32);
+
+    impl Instant {
+        pub fn now() -> Self {
+            Instant(cycles())
+        }
+
+        /// Wrong for intervals over 2^30 cycles, 3.07 s.
+        pub fn elapsed(&self) -> Duration {
+            let n = cycles().wrapping_sub(self.0) & MASK;
+            Duration::from_micros(n as u64 * 1_000_000 / HZ)
+        }
+    }
 }
