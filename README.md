@@ -15,15 +15,20 @@ hand.
 
 We want to show that the Signal protocol can run on the Baochip. libsignal 0.91 uses X25519 in
 the Double Ratchet and ML-KEM-768 in SPQR, the post-quantum ratchet beside it, so this program
-computes one shared secret with each. On the badge X25519 is slower: 35 ms against 11 to 14 ms
-per ML-KEM-768 step. ML-KEM-768 needs more memory: 24 to 30 KiB of stack per step against 2 KiB
-(measured separately). libcrux's ML-KEM is not built for a small stack;
-[pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under 3 KiB on a Cortex-M4.
+computes one shared secret with each. With this code X25519 is the slower: 34 ms against 11 to
+14 ms per ML-KEM-768 step. It also takes about twice the cycles per instruction, likely because
+the code of its main loop does not fit the 16 KiB instruction cache while it runs in place from
+RRAM. ML-KEM-768 needs more stack: 26.5 to 29.5 KiB per step against 1.8 KiB, measured in an
+emulator on a lab build with the same crates and settings, where each step is its own function,
+and 4.6 KiB more for the key pair and ciphertext it keeps between steps. libcrux's ML-KEM is not
+built for a small stack; [pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under
+3 KiB on a Cortex-M4.
 
 libsignal uses x25519-dalek, and SPQR calls libcrux's incremental ML-KEM-768 API, which splits
 the public key and the ciphertext in two; we could use both. PQXDH, the first key agreement,
-uses Kyber1024, not tested here. One call each is a realistic first estimate of the ratchets'
-public-key load, not of the protocol.
+uses Kyber1024, not tested here. A ratchet turn in libsignal computes two X25519 shared secrets
+and one new key pair, so one call each is a floor for the ratchets' public-key work, not the
+load of the protocol.
 
 ## Build
 
@@ -83,17 +88,24 @@ badge printed in `X` and `K`, this counts each value in it, and finds the inputs
 
 ## Results
 
-One run on a baosec-lite, 2026-12-08, commit 7fd683d, xous-core 96ea02190. The badge's clock
-counts whole milliseconds.
+20 runs on a baosec-lite, 2026-12-08, commit 7fd683d (later commits change only this file),
+xous-core 96ea02190, built as above: opt-level "s", LTO, code run in place from on-chip RRAM.
+The badge's clock counts whole milliseconds. By the host's clock each run took 78.3 to 78.7 ms
+from the key sent to "done", more than the 70 to 72 ms the four printed times add up to.
 
-| Operation | Time |
-|---|---|
-| X25519 | 35 ms |
-| ML-KEM-768 keygen | 11 ms |
-| ML-KEM-768 encaps | 12 ms |
-| ML-KEM-768 decaps | 14 ms |
+| Operation | Mean | Range |
+|---|---|---|
+| X25519 | 34.3 ms | 34 to 35 ms |
+| ML-KEM-768 keygen | 11.0 ms | 10 to 11 ms |
+| ML-KEM-768 encaps | 12.2 ms | 12 to 13 ms |
+| ML-KEM-768 decaps | 13.9 ms | 13 to 14 ms |
 
-SRAM in use: 1556 of 2048 KiB, 104 KiB of it by this program.
+The timed steps leave out FIPS 203's checks of the keys, which libcrux offers as separate
+functions.
+
+SRAM in use in every run: 1556 of 2048 KiB, 104 KiB of it by this program. The 104 KiB is the
+program's page tables, data, heap and every stack page it has touched, not the cryptography
+alone; its code runs from RRAM and is not counted.
 
 ## Possible extensions
 
