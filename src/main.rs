@@ -161,7 +161,8 @@ fn on_new_thread<T: Send>(
     let before = sram_kib(page);
     let (result, during) = std::thread::scope(|scope| {
         std::thread::Builder::new()
-            .stack_size(128 * 1024)
+            // Built at opt-level 0 the run goes about 144 KB deep.
+            .stack_size(512 * 1024)
             .spawn_scoped(scope, || {
                 let result = work(out);
                 (result, sram_kib(page))
