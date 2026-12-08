@@ -15,15 +15,16 @@ hand.
 
 We want to show that the Signal protocol can run on the Baochip. libsignal 0.91 uses X25519 in
 the Double Ratchet and ML-KEM-768 in SPQR, the post-quantum ratchet beside it, so this program
-computes one shared secret with each. With this code X25519 is the slower: 33.5 to 34.3 ms
-against 11.0 to 13.9 ms per ML-KEM-768 step. It also takes about twice the cycles per
+computes one shared secret with each. As built, at opt-level "s", X25519 is the slower: 33.5 to
+34.3 ms against 11.0 to 13.9 ms per ML-KEM-768 step. It also takes about twice the cycles per
 instruction, likely because the code of its main loop does not fit the 16 KiB instruction cache
 while it runs in place from RRAM. ML-KEM-768 needs more stack: 26.5 to 29.5 KiB per step against
 1.8 KiB, measured in an emulator on a lab build with the same crates and settings, where each
 step is its own function, and 4.6 KiB more for the key pair and ciphertext it keeps between
-steps. On the badge, run on a thread of its own, the whole run takes 32 KiB more SRAM than an
-empty thread, by the kernel's count. libcrux's ML-KEM is not built for a small stack;
-[pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under 3 KiB on a Cortex-M4.
+steps. On the badge, as built and run on a thread of its own, the whole run takes 32 KiB more
+SRAM than an empty thread, by the kernel's count. libcrux's ML-KEM is not built for a small
+stack; [pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under 3 KiB on a
+Cortex-M4.
 
 libsignal uses x25519-dalek, and SPQR calls libcrux's incremental ML-KEM-768 API, which splits
 the public key and the ciphertext in two; we could use both. PQXDH, the first key agreement,
@@ -90,11 +91,13 @@ badge printed in `X` and `K`, this counts each value in it, and finds the inputs
 ## Results
 
 Measured on a baosec-lite, 2026-12-08, with the branch `measure` (commit fd53b86). It times with
-a cycle counter on the chip's BIO, checked against the system timer (349.8 to 350.0 million
-cycles per second in every build), runs X25519 and ML-KEM-768 on a new thread each time, and
-reads the kernel's SRAM table before the run, inside that thread at its end, and after the run.
-Each row is one build, with only the program's opt-level changed; LTO, codegen-units 1 and panic
-abort stay. Times are means of 20 runs in ms, each with an sd of 0.06 ms or less.
+a cycle counter on the chip's BIO, counted at 350 MHz and checked against the system timer
+(349.8 to 350.0 million cycles per second in every build), runs X25519 and ML-KEM-768 on a new
+thread each time, and reads the kernel's SRAM table before the run, inside that thread at its
+end, and after the run. Each row is one build, with only the program's opt-level changed, and at
+3 and 0 its packing as a swap program; LTO, codegen-units 1 and panic abort stay. Times are
+means of 20 runs in ms, each with an sd of 0.06 ms or less. Program is the ELF's .text, .rodata
+and .data, in KB of 1000 bytes.
 
 | Opt-level | Code runs from | Program [KB] | X25519 [ms] | ML-KEM-768 keygen [ms] | ML-KEM-768 encaps [ms] | ML-KEM-768 decaps [ms] | Total [ms] | SRAM for the run [KiB] |
 |:---|:---|---:|---:|---:|---:|---:|---:|---:|
@@ -108,13 +111,17 @@ abort stay. Times are means of 20 runs in ms, each with an sd of 0.06 ms or less
 Total is the mean of each run's X25519, keygen, encaps and decaps added together, so it can
 differ by 0.01 ms from the sum of the rounded columns.
 
-\* Level 0: means of 19 runs. In the 20th, pages were swapped out and decaps took 192.9 ms.
+\* Level 0: means of 19 runs. In run 7 decaps took 192.9 ms, and the SRAM in use fell by 56 KiB
+over that run, likely pages swapped out.
 
 SRAM for the run is the thread running X25519 and ML-KEM-768 less an empty thread, by the
-kernel's count in 4 KiB pages; the thread gives it all back at its end. Levels 3 and 0 do not
-fit beside the system in the on-chip RRAM, so they run as swap programs, their code paged into
-SRAM: 1952 to 1972 KiB of the 2048 are then in use at level 3, against 1524 to 1548 KiB for the
-others. X25519 takes 22.8 ms with its code in SRAM, against 31.5 to 33.8 ms in RRAM.
+kernel's count in 4 KiB pages, in 15 of the 20 runs (14 at level 0). The thread gives it back at
+its end; in 5 runs per level it was 4 KiB more, and the program kept those 4 KiB after the
+thread ended. Levels 3 and 0 do not fit beside the system in the on-chip RRAM, so they run as
+swap programs, their code paged into SRAM: 1952 to 1972 KiB of the 2048 are then in use at level
+3 and 1852 to 1900 KiB at level 0, against 1524 to 1548 KiB at the four levels in RRAM. At level
+3 X25519 takes 22.8 ms with its code in SRAM, against 31.5 to 33.7 ms at the four levels in
+RRAM.
 
 The program does not run FIPS 203's checks of the keys; libcrux offers them as separate
 functions. Each run's new thread gets its stack pages on first touch, inside the timed steps.
