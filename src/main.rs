@@ -113,7 +113,10 @@ fn main() {
         write!(out, "BIO clock: {hz} Hz by the system timer\r\n").unwrap();
         let before = sram_kib(&mut page);
         let ((), empty) = on_new_thread(&mut page, &mut out, |_| ());
+        let system = std::time::Instant::now();
         let ((x25519, mlkem768), thread) = on_new_thread(&mut page, &mut out, run);
+        let system = system.elapsed();
+        write!(out, "The run by the system timer: {system:?}\r\n").unwrap();
         let sram = sram_kib(&mut page);
         write_sram(&mut out, "SRAM at start of main", at_start);
         write_sram(&mut out, "SRAM", sram);
@@ -350,15 +353,30 @@ mod bio_clock {
             }
             regs.add(FIFO_CLR).write_volatile(0b0011);
             ctrl.write_volatile(ctrl.read_volatile() | CORE0);
+            // A restart of this program does not reset the BIO: let the core answer any request
+            // left from before, then drop the answers.
+            std::thread::sleep(Duration::from_millis(10));
+            drain(regs);
         }
         REGS.store(regs, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Reads and drops every answer waiting in FIFO1, so that an old one is never taken for the
+    /// next request's.
+    unsafe fn drain(regs: *mut u32) {
+        unsafe {
+            while (regs.add(FLEVEL).read_volatile() >> 4) & 0xf != 0 {
+                regs.add(RXF1).read_volatile();
+            }
+        }
     }
 
     fn cycles() -> u32 {
         let regs = REGS.load(Ordering::Relaxed);
         assert!(!regs.is_null(), "bio_clock::start not called");
         unsafe {
+            drain(regs);
             regs.add(TXF0).write_volatile(0);
             let mut spins = 0u32;
             while (regs.add(FLEVEL).read_volatile() >> 4) & 0xf == 0 {
