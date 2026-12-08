@@ -610,6 +610,7 @@ dependencies = [
  "libcrux-ml-kem",
  "usb-bao1x",
  "ux-api",
+ "xous",
  "xous-api-names",
 ]
 

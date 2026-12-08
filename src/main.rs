@@ -102,16 +102,31 @@ fn main() {
     loop {
         let mut out = String::from("\r\nlibcrux on Baochip-1x\r\n");
         let (x25519, mlkem768) = run(&mut out);
+        let sram = sram_kib();
+        if let Some((all, this)) = sram {
+            write!(
+                out,
+                "SRAM: {all} of 2048 KiB in use, {this} KiB by this program\r\n"
+            )
+            .unwrap();
+        }
         out.push_str("done\r\n");
-        show(&gfx, x25519, mlkem768);
+        show(&gfx, &out, x25519, mlkem768, sram);
         send(&usb, &out);
         usb.serial_wait_ascii(None);
     }
 }
 
-/// The ML-KEM-768 secret, then the X25519 one, in the small font.
+/// ML-KEM-768's times and secret, then X25519's, then the SRAM in use, in
+/// the small font. The times are taken from `out`.
 #[cfg(target_os = "xous")]
-fn show(gfx: &ux_api::service::gfx::Gfx, x25519: Option<[u8; 32]>, mlkem768: [u8; 32]) {
+fn show(
+    gfx: &ux_api::service::gfx::Gfx,
+    out: &str,
+    x25519: Option<[u8; 32]>,
+    mlkem768: [u8; 32],
+    sram: Option<(u32, u32)>,
+) {
     use ux_api::minigfx::{Point, Rectangle, TextBounds, TextView};
 
     let screen = Rectangle::new(Point::new(0, 0), Point::new(127, 127));
@@ -122,12 +137,29 @@ fn show(gfx: &ux_api::service::gfx::Gfx, x25519: Option<[u8; 32]>, mlkem768: [u8
     view.style = blitstr2::GlyphStyle::Small;
     view.margin = Point::new(1, 1);
     view.draw_border = false;
-    write!(view, "ML-KEM-768\n").unwrap();
+    let ms = |name: &str| {
+        out.lines()
+            .find_map(|line| {
+                line.strip_prefix(name)?
+                    .strip_prefix(": ")?
+                    .strip_suffix("ms")
+            })
+            .unwrap_or("-")
+    };
+    let (keygen, encaps, decaps) = (
+        ms("ML-KEM-768 keygen"),
+        ms("ML-KEM-768 encaps"),
+        ms("ML-KEM-768 decaps"),
+    );
+    write!(view, "KEM768 {keygen}/{encaps}/{decaps}ms\n").unwrap();
     write_bytes(&mut view, mlkem768);
-    write!(view, "\nX25519\n").unwrap();
+    write!(view, "\nX25519 {}ms\n", ms("X25519")).unwrap();
     match x25519 {
         Some(ss) => write_bytes(&mut view, ss),
         None => write!(view, "FAILED").unwrap(),
+    }
+    if let Some((all, this)) = sram {
+        write!(view, "\nSRAM {all}/2048K, this {this}K").unwrap();
     }
     gfx.clear().unwrap();
     gfx.draw_textview(&mut view).unwrap();
@@ -149,4 +181,33 @@ fn send(usb: &usb_bao1x::UsbHid, text: &str) {
         }
         rest = &rest[sent..];
     }
+}
+
+/// SRAM in use, in KiB, by all processes and by this one, from the
+/// kernel's table (xous-core kernel/src/syscall.rs, DebugFreeMem): a line
+/// "PID <n>: <k> k <name>" per process, then "<k> k total".
+#[cfg(target_os = "xous")]
+fn sram_kib() -> Option<(u32, u32)> {
+    let mut page = Box::new(xous::PageBuf::new());
+    page.clear();
+    xous::rsyscall(xous::SysCall::PlatformSpecific(
+        1,
+        page.as_ptr(),
+        0,
+        0,
+        0,
+        0,
+        0,
+    ))
+    .ok()?;
+    let pid = format!("{}:", xous::process::id());
+    let (mut all, mut this) = (None, None);
+    for row in page.as_str().lines() {
+        match row.split_whitespace().collect::<Vec<_>>()[..] {
+            [kib, "k", "total"] => all = kib.parse().ok(),
+            ["PID", n, kib, "k", ..] if n == pid => this = kib.parse().ok(),
+            _ => {}
+        }
+    }
+    Some((all?, this?))
 }

@@ -3,7 +3,8 @@
 The Baochip example of [libcrux](https://github.com/celabshq/libcrux/tree/franziskus/examples-bao/crates/examples/bao)
 as a Xous program for the DEF CON 34 badge (baosec, Baochip-1x). It computes the X25519 and
 ML-KEM-768 shared secrets from the example's fixed inputs and prints them with the time each
-operation takes. It holds no expected values: you compare the secrets by hand.
+operation takes and the SRAM in use. It holds no expected values: you compare the secrets by
+hand.
 
 > [!WARNING]
 > The images are signed with the developer key. The first start after copying them, by a key
@@ -29,8 +30,8 @@ Take the cells out. Hold any key while plugging the badge in, until the screen s
 
 ## Run
 
-The screen shows the ML-KEM-768 shared secret, then the X25519 one. For all of the output,
-open the badge's serial port and press any key:
+The screen shows the ML-KEM-768 shared secret, the X25519 one and the SRAM in use. For all of
+the output, open the badge's serial port and press any key:
 
     tio /dev/ttyACM0
 
@@ -42,7 +43,10 @@ open the badge's serial port and press any key:
     ML-KEM-768 decaps: <time>
     ML-KEM-768 encaps: shared secret <64 hex digits>
     ML-KEM-768 decaps: shared secret <64 hex digits>
+    SRAM: <n> of 2048 KiB in use, <n> KiB by this program
     done
+
+The SRAM figures are the kernel's count of the pages each process holds.
 
 ## Verify
 
@@ -62,3 +66,8 @@ badge printed in `X` and `K`, this counts each value in it, and finds the inputs
         0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20 \
         1011111111111111111111111111111111111111111111111111111111111151 \
         $X $K
+
+## Possible
+
+Take the encapsulation seed from the serial port, so that a changed input gives a changed
+secret while you watch.
