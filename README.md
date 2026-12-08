@@ -11,6 +11,8 @@ hand.
 > press or by plugging in, erases the badge's secret keys and makes it a developer device, for
 > good.
 
+The purpose of this test is to show that the Signal protocol can run on baochip.  So we know that x25519 is actually slower in most cases than ml-kem768. But ml-kem could use much more memory (depending on the way it's implemented, and the implementation we use here is not memory optimized but only speed). Signal uses x25519 (a different implementation though, we could change this out for the implementation used in Signal right now) for the regular ratchet and mlkem768 for the PQ step (with an incremental API though, we could make this more precise as well by using that API instead). So running these two gives us a pretty realistic view of the load.
+
 ## Build
 
     git clone --recursive <this repository> libcrux-baosec && cd libcrux-baosec
@@ -81,7 +83,11 @@ counts whole milliseconds.
 
 SRAM in use: 1556 of 2048 KiB, 104 KiB of it by this program.
 
-## Possible
+## Possible extensions
 
 Take the encapsulation seed from the serial port, so that a changed input gives a changed
 secret while you watch.
+
+## Acknowledgements
+
+Thanks for the help writing a quick demo from https://github.com/celabshq/libcrux.
