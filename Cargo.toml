@@ -1,0 +1,37 @@
+[package]
+edition = "2024"
+name = "libcrux-baosec"
+version = "0.1.0"
+
+[dependencies]
+libcrux-curve25519 = { version = "0.0.10", default-features = false }
+libcrux-ml-kem = { version = "0.0.12", features = [
+    "mlkem768",
+], default-features = false }
+
+# Xous, from the submodule: the system the badge runs.
+[target.'cfg(target_os = "xous")'.dependencies]
+xous-names = { package = "xous-api-names", path = "xous-core/api/xous-api-names" }
+usb-bao1x = { path = "xous-core/services/usb-bao1x", features = ["bao1x"] }
+ux-api = { path = "xous-core/libs/ux-api", features = ["board-baosec", "bao1x"] }
+blitstr2 = { path = "xous-core/libs/blitstr2", features = ["board-baosec", "bao1x"] }
+# Not used by name: usb-bao1x needs its std part and does not ask for it.
+bao1x-api = { path = "xous-core/libs/bao1x-api", features = ["std"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+
+# The xous-core crates name each other by crates.io version.
+[patch.crates-io]
+xous = { path = "xous-core/xous-rs" }
+xous-ipc = { path = "xous-core/xous-ipc" }
+xous-api-log = { path = "xous-core/api/xous-api-log" }
+xous-api-names = { path = "xous-core/api/xous-api-names" }
+xous-api-ticktimer = { path = "xous-core/api/xous-api-ticktimer" }
+usb-device = { git = "https://github.com/betrusted-io/usb-device.git", rev = "7ab6ba8120f3d7b6e0904a7ef33e27e192617fe9" }
+
+[workspace]
+exclude = ["xous-core"]

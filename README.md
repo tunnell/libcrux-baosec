@@ -1,0 +1,64 @@
+# libcrux on baosec
+
+The Baochip example of [libcrux](https://github.com/celabshq/libcrux/tree/franziskus/examples-bao/crates/examples/bao)
+as a Xous program for the DEF CON 34 badge (baosec, Baochip-1x). It computes the X25519 and
+ML-KEM-768 shared secrets from the example's fixed inputs and prints them with the time each
+operation takes. It holds no expected values: you compare the secrets by hand.
+
+> [!WARNING]
+> The images are signed with the developer key. The first start after copying them, by a key
+> press or by plugging in, erases the badge's secret keys and makes it a developer device, for
+> good.
+
+## Build
+
+    git clone --recursive <this repository> libcrux-baosec && cd libcrux-baosec
+    (cd xous-core && cargo xtask install-toolkit)
+    cargo build --release --locked --target riscv32imac-unknown-xous-elf
+    (cd xous-core && cargo xtask baosec-lite ../target/riscv32imac-unknown-xous-elf/release/libcrux-baosec~flash --no-timestamp)
+
+The images are `loader.uf2`, `xous.uf2` and `swap.uf2` in
+`xous-core/target/riscv32imac-unknown-xous-elf/release/`.
+
+## Flash
+
+Take the cells out. Hold any key while plugging the badge in, until the screen says
+"Update mode". Copy `loader.uf2`, then `xous.uf2` and `swap.uf2`, to the `BAOCHIP` drive,
+`sync`, and press a key once. To go back, copy the files of a
+[release](https://ci.betrusted.io/releases/latest/baochip/dc34-badge/) the same way.
+
+## Run
+
+The screen shows the ML-KEM-768 shared secret, then the X25519 one. For all of the output,
+open the badge's serial port and press any key:
+
+    tio /dev/ttyACM0
+
+    libcrux on Baochip-1x
+    X25519: <time>
+    X25519: shared secret <64 hex digits>
+    ML-KEM-768 keygen: <time>
+    ML-KEM-768 encaps: <time>
+    ML-KEM-768 decaps: <time>
+    ML-KEM-768 encaps: shared secret <64 hex digits>
+    ML-KEM-768 decaps: shared secret <64 hex digits>
+    done
+
+## Verify
+
+`src/main.rs` also runs on your computer, and so does the example it comes from:
+
+    cargo run --release
+
+    git clone https://github.com/celabshq/libcrux && cd libcrux && git checkout 34c11d707
+    cd crates/examples/bao && cargo run --release
+
+The badge's secrets must equal both. They are not in the program: with the two secrets the
+badge printed in `X` and `K`, this counts each value in it, and finds the inputs `PK_B` and
+`SK_A` once and the secrets not at all, `[1, 1, 0, 0]`:
+
+    python3 -c 'import sys; d = open(sys.argv[1], "rb").read(); print([d.count(bytes.fromhex(v)) for v in sys.argv[2:]])' \
+        target/riscv32imac-unknown-xous-elf/release/libcrux-baosec \
+        0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20 \
+        1011111111111111111111111111111111111111111111111111111111111151 \
+        $X $K
