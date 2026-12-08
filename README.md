@@ -11,7 +11,19 @@ hand.
 > press or by plugging in, erases the badge's secret keys and makes it a developer device, for
 > good.
 
-The purpose of this test is to show that the Signal protocol can run on baochip.  So we know that x25519 is actually slower in most cases than ml-kem768. But ml-kem could use much more memory (depending on the way it's implemented, and the implementation we use here is not memory optimized but only speed). Signal uses x25519 (a different implementation though, we could change this out for the implementation used in Signal right now) for the regular ratchet and mlkem768 for the PQ step (with an incremental API though, we could make this more precise as well by using that API instead). So running these two gives us a pretty realistic view of the load.
+## Purpose
+
+We want to show that the Signal protocol can run on the Baochip. libsignal 0.91 uses X25519 in
+the Double Ratchet and ML-KEM-768 in SPQR, the post-quantum ratchet beside it, so this program
+computes one shared secret with each. On the badge X25519 is slower: 35 ms against 11 to 14 ms
+per ML-KEM-768 step. ML-KEM-768 needs more memory: 24 to 30 KiB of stack per step against 2 KiB
+(measured separately). libcrux's ML-KEM is not built for a small stack;
+[pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under 3 KiB on a Cortex-M4.
+
+libsignal uses x25519-dalek, and SPQR calls libcrux's incremental ML-KEM-768 API, which splits
+the public key and the ciphertext in two; we could use both. PQXDH, the first key agreement,
+uses Kyber1024, not tested here. One call each is a realistic first estimate of the ratchets'
+public-key load, not of the protocol.
 
 ## Build
 
@@ -90,4 +102,7 @@ secret while you watch.
 
 ## Acknowledgements
 
-Thanks for the help writing a quick demo from https://github.com/celabshq/libcrux.
+Thanks to Franziskus Kiefer and the [libcrux](https://github.com/celabshq/libcrux) project for
+the help writing a quick demo. This program is the Baochip example from libcrux commit
+[34c11d707](https://github.com/celabshq/libcrux/commit/34c11d70793dcfb8d7f4d8bab983182f61e7d607)
+on the branch `franziskus/examples-bao`, ported to Xous.
