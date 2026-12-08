@@ -15,12 +15,13 @@ hand.
 
 We want to show that the Signal protocol can run on the Baochip. libsignal 0.91 uses X25519 in
 the Double Ratchet and ML-KEM-768 in SPQR, the post-quantum ratchet beside it, so this program
-computes one shared secret with each. With this code X25519 is the slower: 34 ms against 11 to
-14 ms per ML-KEM-768 step. It also takes about twice the cycles per instruction, likely because
+computes one shared secret with each. With this code X25519 is the slower: 33.6 ms against 11.0
+to 13.9 ms per ML-KEM-768 step. It also takes about twice the cycles per instruction, likely because
 the code of its main loop does not fit the 16 KiB instruction cache while it runs in place from
 RRAM. ML-KEM-768 needs more stack: 26.5 to 29.5 KiB per step against 1.8 KiB, measured in an
 emulator on a lab build with the same crates and settings, where each step is its own function,
-and 4.6 KiB more for the key pair and ciphertext it keeps between steps. libcrux's ML-KEM is not
+and 4.6 KiB more for the key pair and ciphertext it keeps between steps. On the badge the whole
+run, X25519 and ML-KEM-768, takes 32 KiB of SRAM by the kernel's count. libcrux's ML-KEM is not
 built for a small stack; [pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under
 3 KiB on a Cortex-M4.
 
@@ -88,24 +89,24 @@ badge printed in `X` and `K`, this counts each value in it, and finds the inputs
 
 ## Results
 
-20 runs on a baosec-lite, 2026-12-08, commit 7fd683d (later commits change only this file),
-xous-core 96ea02190, built as above: opt-level "s", LTO, code run in place from on-chip RRAM.
-The badge's clock counts whole milliseconds. By the host's clock each run took 78.3 to 78.7 ms
-from the key sent to "done", more than the 70 to 72 ms the four printed times add up to.
+Measured on a baosec-lite, 2026-12-08, with the branch `measure` (commit e9e8a0c), which adds a
+cycle counter on the chip's BIO and reads the kernel's SRAM table before and after the run.
+Built as above: opt-level "s", LTO, code run in place from RRAM. 20 runs; the BIO counted
+349,757,344 cycles per second against the system timer.
 
-| Operation | Mean | Range |
+| Operation | Mean | sd |
 |---|---|---|
-| X25519 | 34.3 ms | 34 to 35 ms |
-| ML-KEM-768 keygen | 11.0 ms | 10 to 11 ms |
-| ML-KEM-768 encaps | 12.2 ms | 12 to 13 ms |
-| ML-KEM-768 decaps | 13.9 ms | 13 to 14 ms |
+| X25519 | 33.63 ms | 0.04 ms |
+| ML-KEM-768 keygen | 11.00 ms | 0.03 ms |
+| ML-KEM-768 encaps | 12.08 ms | 0.02 ms |
+| ML-KEM-768 decaps | 13.88 ms | 0.03 ms |
 
-The timed steps leave out FIPS 203's checks of the keys, which libcrux offers as separate
-functions.
+FIPS 203's checks of the keys are not timed; libcrux offers them as separate functions.
 
-SRAM in use in every run: 1556 of 2048 KiB, 104 KiB of it by this program. The 104 KiB is the
-program's page tables, data, heap and every stack page it has touched, not the cryptography
-alone; its code runs from RRAM and is not counted.
+SRAM, by the kernel's count: X25519 and ML-KEM-768 on a thread of their own take 32 KiB, and
+give it back when the thread ends. With USB and the screen set up, the program holds 72 KiB and
+the whole system 1524 of 2048 KiB. The code runs from RRAM and is not counted. On `main`, which
+runs the cryptography on its main thread, the program shows 104 KiB.
 
 ## Possible extensions
 
