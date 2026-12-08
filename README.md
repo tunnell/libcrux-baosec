@@ -67,6 +67,20 @@ badge printed in `X` and `K`, this counts each value in it, and finds the inputs
         1011111111111111111111111111111111111111111111111111111111111151 \
         $X $K
 
+## Results
+
+One run on a baosec-lite, 2026-12-08, commit 7fd683d, xous-core 96ea02190. The badge's clock
+counts whole milliseconds.
+
+| Operation | Time |
+|---|---|
+| X25519 | 35 ms |
+| ML-KEM-768 keygen | 11 ms |
+| ML-KEM-768 encaps | 12 ms |
+| ML-KEM-768 decaps | 14 ms |
+
+SRAM in use: 1556 of 2048 KiB, 104 KiB of it by this program.
+
 ## Possible
 
 Take the encapsulation seed from the serial port, so that a changed input gives a changed
