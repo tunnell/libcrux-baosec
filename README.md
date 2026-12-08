@@ -15,15 +15,15 @@ hand.
 
 We want to show that the Signal protocol can run on the Baochip. libsignal 0.91 uses X25519 in
 the Double Ratchet and ML-KEM-768 in SPQR, the post-quantum ratchet beside it, so this program
-computes one shared secret with each. With this code X25519 is the slower: 33.6 ms against 11.0
-to 13.9 ms per ML-KEM-768 step. It also takes about twice the cycles per instruction, likely because
-the code of its main loop does not fit the 16 KiB instruction cache while it runs in place from
-RRAM. ML-KEM-768 needs more stack: 26.5 to 29.5 KiB per step against 1.8 KiB, measured in an
-emulator on a lab build with the same crates and settings, where each step is its own function,
-and 4.6 KiB more for the key pair and ciphertext it keeps between steps. On the badge the whole
-run, X25519 and ML-KEM-768, takes 32 KiB of SRAM by the kernel's count. libcrux's ML-KEM is not
-built for a small stack; [pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under
-3 KiB on a Cortex-M4.
+computes one shared secret with each. With this code X25519 is the slower: 33.6 to 34.3 ms
+against 11.0 to 13.9 ms per ML-KEM-768 step. It also takes about twice the cycles per
+instruction, likely because the code of its main loop does not fit the 16 KiB instruction cache
+while it runs in place from RRAM. ML-KEM-768 needs more stack: 26.5 to 29.5 KiB per step against
+1.8 KiB, measured in an emulator on a lab build with the same crates and settings, where each
+step is its own function, and 4.6 KiB more for the key pair and ciphertext it keeps between
+steps. On the badge, run on a thread of its own, the whole run takes 32 KiB more SRAM than an
+empty thread, by the kernel's count. libcrux's ML-KEM is not built for a small stack;
+[pqm4](https://github.com/mupq/pqm4)'s stack-optimised one needs under 3 KiB on a Cortex-M4.
 
 libsignal uses x25519-dalek, and SPQR calls libcrux's incremental ML-KEM-768 API, which splits
 the public key and the ciphertext in two; we could use both. PQXDH, the first key agreement,
@@ -89,10 +89,12 @@ badge printed in `X` and `K`, this counts each value in it, and finds the inputs
 
 ## Results
 
-Measured on a baosec-lite, 2026-12-08, with the branch `measure` (commit e9e8a0c), which adds a
-cycle counter on the chip's BIO and reads the kernel's SRAM table before and after the run.
-Built as above: opt-level "s", LTO, code run in place from RRAM. 20 runs; the BIO counted
-349,757,344 cycles per second against the system timer.
+Measured on a baosec-lite, 2026-12-08, with the branch `measure` (commit e9e8a0c). It times with
+a cycle counter on the chip's BIO, runs X25519 and ML-KEM-768 on a new thread each time, and
+reads the kernel's SRAM table before the run, inside that thread at its end, and after the run.
+Built as above: opt-level "s", LTO, code run in place from RRAM. 20 runs. The times count BIO
+cycles at 350 MHz; at start the BIO counted 349,757,344 cycles in one second of the system
+timer, 350 MHz to within that timer's 1 ms.
 
 | Operation | Mean | sd |
 |---|---|---|
@@ -101,12 +103,16 @@ Built as above: opt-level "s", LTO, code run in place from RRAM. 20 runs; the BI
 | ML-KEM-768 encaps | 12.08 ms | 0.02 ms |
 | ML-KEM-768 decaps | 13.88 ms | 0.03 ms |
 
-FIPS 203's checks of the keys are not timed; libcrux offers them as separate functions.
+Each run's new thread gets its stack pages on first touch, inside the timed steps. The program
+does not run FIPS 203's checks of the keys; libcrux offers them as separate functions. On
+`main`, timed with the system's 1 ms clock over 20 runs, the ML-KEM-768 steps agree to within
+0.1 ms, and X25519 takes about 0.6 ms longer (mean 34.25 ms).
 
-SRAM, by the kernel's count: X25519 and ML-KEM-768 on a thread of their own take 32 KiB, and
-give it back when the thread ends. With USB and the screen set up, the program holds 72 KiB and
-the whole system 1524 of 2048 KiB. The code runs from RRAM and is not counted. On `main`, which
-runs the cryptography on its main thread, the program shows 104 KiB.
+SRAM, by the kernel's count: X25519 and ML-KEM-768 on a thread of their own take 40 KiB, 32 KiB
+more than an empty thread, and give it all back when the thread ends. With USB and the screen
+set up, the program holds 72 to 76 KiB and the whole system 1524 to 1528 of 2048 KiB. The code
+runs from RRAM and is not counted. On `main`, which runs the cryptography on its main thread,
+the program shows 104 KiB.
 
 ## Possible extensions
 
