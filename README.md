@@ -15,7 +15,7 @@ hand.
 
 We want to show that the Signal protocol can run on the Baochip. libsignal 0.91 uses X25519 in
 the Double Ratchet and ML-KEM-768 in SPQR, the post-quantum ratchet beside it, so this program
-computes one shared secret with each. With this code X25519 is the slower: 33.6 to 34.3 ms
+computes one shared secret with each. With this code X25519 is the slower: 33.5 to 34.3 ms
 against 11.0 to 13.9 ms per ML-KEM-768 step. It also takes about twice the cycles per
 instruction, likely because the code of its main loop does not fit the 16 KiB instruction cache
 while it runs in place from RRAM. ML-KEM-768 needs more stack: 26.5 to 29.5 KiB per step against
@@ -89,30 +89,36 @@ badge printed in `X` and `K`, this counts each value in it, and finds the inputs
 
 ## Results
 
-Measured on a baosec-lite, 2026-12-08, with the branch `measure` (commit e9e8a0c). It times with
-a cycle counter on the chip's BIO, runs X25519 and ML-KEM-768 on a new thread each time, and
+Measured on a baosec-lite, 2026-12-08, with the branch `measure` (commit fd53b86). It times with
+a cycle counter on the chip's BIO, checked against the system timer (349.8 to 350.0 million
+cycles per second in every build), runs X25519 and ML-KEM-768 on a new thread each time, and
 reads the kernel's SRAM table before the run, inside that thread at its end, and after the run.
-Built as above: opt-level "s", LTO, code run in place from RRAM. 20 runs. The times count BIO
-cycles at 350 MHz; at start the BIO counted 349,757,344 cycles in one second of the system
-timer, 350 MHz to within that timer's 1 ms.
+Each row is one build, with only the program's opt-level changed; LTO, codegen-units 1 and panic
+abort stay. Times are means of 20 runs in ms, each with an sd of 0.06 ms or less.
 
-| Operation | Mean | sd |
-|---|---|---|
-| X25519 | 33.63 ms | 0.04 ms |
-| ML-KEM-768 keygen | 11.00 ms | 0.03 ms |
-| ML-KEM-768 encaps | 12.08 ms | 0.02 ms |
-| ML-KEM-768 decaps | 13.88 ms | 0.03 ms |
+| opt-level | Code runs from | Program | X25519 (ms) | ML-KEM-768 keygen (ms) | encaps (ms) | decaps (ms) | SRAM for the run |
+|:---|:---|---:|---:|---:|---:|---:|---:|
+| 0 | SRAM, swap program | 720 KB | 60.82 | 86.23 | 92.96 | 102.23\* | 136 KiB |
+| 1 | RRAM | 361 KB | 31.48 | 29.23 | 30.64 | 31.66 | 28 KiB |
+| 2 | RRAM | 470 KB | 33.75 | 7.68 | 8.84 | 9.68 | 40 KiB |
+| 3 | SRAM, swap program | 575 KB | 22.79 | 5.03 | 5.62 | 6.37 | 28 KiB |
+| "s", as built | RRAM | 303 KB | 33.53 | 10.95 | 12.02 | 13.80 | 32 KiB |
+| "z" | RRAM | 234 KB | 31.97 | 19.44 | 20.80 | 23.29 | 52 KiB |
 
-Each run's new thread gets its stack pages on first touch, inside the timed steps. The program
-does not run FIPS 203's checks of the keys; libcrux offers them as separate functions. On
-`main`, timed with the system's 1 ms clock over 20 runs, the ML-KEM-768 steps agree to within
-0.1 ms, and X25519 takes about 0.6 ms longer (mean 34.25 ms).
+\* Mean of 19 runs. In the 20th, pages were swapped out and decaps took 192.9 ms.
 
-SRAM, by the kernel's count: X25519 and ML-KEM-768 on a thread of their own take 40 KiB, 32 KiB
-more than an empty thread, and give it all back when the thread ends. With USB and the screen
-set up, the program holds 72 to 76 KiB and the whole system 1524 to 1528 of 2048 KiB. The code
-runs from RRAM and is not counted. On `main`, which runs the cryptography on its main thread,
-the program shows 104 KiB.
+SRAM for the run is the thread running X25519 and ML-KEM-768 less an empty thread, by the
+kernel's count in 4 KiB pages; the thread gives it all back at its end. Levels 3 and 0 do not
+fit beside the system in the on-chip RRAM, so they run as swap programs, their code paged into
+SRAM: 1952 to 1972 KiB of the 2048 are then in use at level 3, against 1524 to 1548 KiB for the
+others. X25519 takes 22.8 ms with its code in SRAM, against 31.5 to 33.8 ms in RRAM.
+
+The program does not run FIPS 203's checks of the keys; libcrux offers them as separate
+functions. Each run's new thread gets its stack pages on first touch, inside the timed steps.
+The program on `main` is built at "s" and times with the system's 1 ms clock: over 20 runs its
+ML-KEM-768 steps agree with the "s" row to within 0.15 ms, and X25519 takes about 0.7 ms longer
+(mean 34.25 ms). It runs the cryptography on its main thread, whose stack pages stay, and shows
+104 KiB of SRAM.
 
 ## Possible extensions
 
