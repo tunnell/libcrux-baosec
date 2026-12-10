@@ -11,13 +11,21 @@ libcrux-ml-kem = { version = "0.0.12", features = [
 
 # Xous, from the submodule: the system the badge runs.
 [target.'cfg(target_os = "xous")'.dependencies]
-xous = { path = "xous-core/xous-rs" }
-xous-names = { package = "xous-api-names", path = "xous-core/api/xous-api-names" }
-usb-bao1x = { path = "xous-core/services/usb-bao1x", features = ["bao1x"] }
-ux-api = { path = "xous-core/libs/ux-api", features = ["board-baosec", "bao1x"] }
-blitstr2 = { path = "xous-core/libs/blitstr2", features = ["board-baosec", "bao1x"] }
+xous = { path = "xous-core/xous-rs", optional = true }
+xous-names = { package = "xous-api-names", path = "xous-core/api/xous-api-names", optional = true }
+usb-bao1x = { path = "xous-core/services/usb-bao1x", features = ["bao1x"], optional = true }
+ux-api = { path = "xous-core/libs/ux-api", features = ["board-baosec", "bao1x"], optional = true }
+blitstr2 = { path = "xous-core/libs/blitstr2", features = ["board-baosec", "bao1x"], optional = true }
 # Not used by name: usb-bao1x needs its std part and does not ask for it.
-bao1x-api = { path = "xous-core/libs/bao1x-api", features = ["std"] }
+bao1x-api = { path = "xous-core/libs/bao1x-api", features = ["std"], optional = true }
+
+[features]
+default = ["baosec"]
+# The badge: its screen, its USB serial port and its kernel's SRAM table.
+baosec = ["dep:xous", "dep:xous-names", "dep:usb-bao1x", "dep:ux-api", "dep:blitstr2", "dep:bao1x-api"]
+# The Precursor, or Renode's model of it, with --no-default-features:
+# the standard library alone, lines to the log of the system.
+precursor = []
 
 [profile.release]
 codegen-units = 1

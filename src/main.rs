@@ -94,7 +94,7 @@ fn main() {
 
 /// On the badge: the screen shows the result at start, and the USB serial
 /// port gets it again for each key pressed in a terminal there.
-#[cfg(target_os = "xous")]
+#[cfg(all(target_os = "xous", feature = "baosec"))]
 fn main() {
     let xns = xous_names::XousNames::new().unwrap();
     let gfx = ux_api::service::gfx::Gfx::new(&xns).unwrap();
@@ -119,7 +119,7 @@ fn main() {
 
 /// ML-KEM-768's times and secret, then X25519's, then the SRAM in use, in
 /// the small font. The times are taken from `out`.
-#[cfg(target_os = "xous")]
+#[cfg(all(target_os = "xous", feature = "baosec"))]
 fn show(
     gfx: &ux_api::service::gfx::Gfx,
     out: &str,
@@ -168,7 +168,7 @@ fn show(
 
 /// Output sent while no terminal is attached is lost: after a second
 /// without a host, the rest is dropped.
-#[cfg(target_os = "xous")]
+#[cfg(all(target_os = "xous", feature = "baosec"))]
 fn send(usb: &usb_bao1x::UsbHid, text: &str) {
     let mut rest = text.as_bytes();
     for _ in 0..100 {
@@ -186,7 +186,7 @@ fn send(usb: &usb_bao1x::UsbHid, text: &str) {
 /// SRAM in use, in KiB, by all processes and by this one, from the
 /// kernel's table (xous-core kernel/src/syscall.rs, DebugFreeMem): a line
 /// "PID <n>: <k> k <name>" per process, then "<k> k total".
-#[cfg(target_os = "xous")]
+#[cfg(all(target_os = "xous", feature = "baosec"))]
 fn sram_kib() -> Option<(u32, u32)> {
     let mut page = Box::new(xous::PageBuf::new());
     page.clear();
@@ -210,4 +210,66 @@ fn sram_kib() -> Option<(u32, u32)> {
         }
     }
     Some((all?, this?))
+}
+
+/// On the Precursor, and in Renode's model of it, one image holds a build
+/// for each opt-level, and they take turns in slots of 120 s: batch B of up
+/// to 20 runs starts at 30 s + 120 s x slot + 720 s x (B - 1) after the
+/// program starts, and stops early rather than run past its slot. Every
+/// line goes to the log of the system, which prints it on its UART, and
+/// starts with the opt-level and batch.
+#[cfg(all(target_os = "xous", feature = "precursor"))]
+fn main() {
+    use std::time::Duration;
+    const OPT: &str = env!(
+        "LIBCRUX_BAOSEC_OPT",
+        "set LIBCRUX_BAOSEC_OPT to the opt-level: 0, 1, 2, 3, s or z"
+    );
+    const SLOT: u64 = match OPT.as_bytes() {
+        [b'0'] => 0,
+        [b'1'] => 1,
+        [b'2'] => 2,
+        [b'3'] => 3,
+        [b's'] => 4,
+        [b'z'] => 5,
+        _ => panic!("LIBCRUX_BAOSEC_OPT is not 0, 1, 2, 3, s or z"),
+    };
+    const SLOT_SECS: u64 = 120;
+    let start = Instant::now();
+    for batch in 1u64.. {
+        let at = Duration::from_secs(30 + SLOT_SECS * SLOT + 6 * SLOT_SECS * (batch - 1));
+        let end = at + Duration::from_secs(SLOT_SECS);
+        std::thread::sleep(at.saturating_sub(start.elapsed()));
+        let ms = start.elapsed().as_millis();
+        print!("opt {OPT} batch {batch} start: {ms} ms\r\n");
+        let (mut runs, mut last) = (0, Duration::ZERO);
+        for n in 1..=20 {
+            // A run as long as the last one must end 2 s before the slot does.
+            if start.elapsed() + last + Duration::from_secs(2) > end {
+                break;
+            }
+            let began = Instant::now();
+            // Built at opt-level 0 the run goes about 144 KB deep.
+            let out = std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(|| {
+                    let mut out = String::from("libcrux on Precursor\r\n");
+                    run(&mut out);
+                    out.push_str("done\r\n");
+                    out
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+            let mut text = String::new();
+            for line in out.lines() {
+                write!(text, "opt {OPT} batch {batch} run {n}: {line}\r\n").unwrap();
+            }
+            print!("{text}");
+            last = began.elapsed();
+            runs = n;
+        }
+        let ms = start.elapsed().as_millis();
+        print!("opt {OPT} batch {batch} end: {ms} ms, {runs} runs\r\n");
+    }
 }
