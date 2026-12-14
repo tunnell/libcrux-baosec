@@ -130,6 +130,60 @@ ML-KEM-768 steps agree with the "s" row to within 0.15 ms, and X25519 takes abou
 (mean 34.25 ms). It runs the cryptography on its main thread, whose stack pages stay, and shows
 104 KiB of SRAM.
 
+## On the Precursor
+
+Measured on a Precursor, 2026-12-14, with the branch `precursor` (commit ef47264). One kernel
+image holds six builds of the program, one per opt-level of the table above, which take turns in
+slots of 120 s; each run is on a new thread, as on the badge. The code runs from the external
+SRAM it is copied to at boot, and the times come from the system's 1 ms clock. The capture holds
+two batches of 20 runs per level; all twelve were complete and gave the same secrets as `cargo
+run`. The table takes the second batch, as planned before the run; in the first, X25519 took 29
+percent longer at level 0 and 13 percent longer at level 3, for a reason we do not know, and
+every other mean was within 6 percent. ML-KEM-768 is keygen, encaps and decaps added; ratio is
+the Precursor's time over the Baochip's, from the table above (at level 0 over 19 runs).
+
+| Opt-level | ML-KEM-768, Baochip [ms] | ML-KEM-768, Precursor [ms] | Ratio | X25519, Baochip [ms] | X25519, Precursor [ms] | Ratio |
+|:---|---:|---:|---:|---:|---:|---:|
+| 0 | 281.42 | 1190.10 | 4.2 | 60.83 | 331.60 | 5.5 |
+| 1 | 91.53 | 377.35 | 4.1 | 31.48 | 141.30 | 4.5 |
+| 2 | 26.19 | 101.65 | 3.9 | 33.75 | 138.70 | 4.1 |
+| 3 | 17.02 | 72.95 | 4.3 | 22.79 | 143.75 | 6.3 |
+| "s" | 36.77 | 151.00 | 4.1 | 33.53 | 149.00 | 4.4 |
+| "z" | 63.53 | 274.40 | 4.3 | 31.97 | 137.40 | 4.3 |
+
+The Precursor's CPU runs at 100 MHz and the Baochip's at 350 MHz, so the clocks alone make a
+ratio of 3.5. The two builds of each level compile the same libcrux sources, and their
+out-of-line libcrux functions match instruction for instruction at five of the six levels and in
+51 of 65 at "z"; libcrux code inlined into other functions was not compared. Per ML-KEM-768
+step, the Precursor needs 1.08 to 1.31 times the Baochip's mean cycles on its mean, and 1.03 to
+1.19 times on its fastest of the 20 runs. The gap between the two is likely its other services,
+which share the core: its sd per step is 1 to 15 ms against 0.06 ms or less on the badge.
+X25519's ratio is higher at levels 3 and 0, where the badge ran the builds from SRAM, likely
+because its X25519 is faster there: at level 3 it takes 22.8 ms against 31.5 to 33.7 ms at the
+four levels in RRAM. The 100 MHz is the nominal clock, not measured, and the Precursor's SRAM
+for the run is not measured: its kernel has no call for the table.
+
+To build it, in the clone from Build with its toolkit:
+
+    git checkout precursor
+    for L in 0 1 2 3 s z; do
+        LIBCRUX_BAOSEC_OPT=$L CARGO_PROFILE_RELEASE_OPT_LEVEL=$L cargo build --release --locked \
+            --target riscv32imac-unknown-xous-elf --no-default-features --features precursor \
+            --target-dir target/opt-$L
+    done
+
+The ELFs are `target/opt-L/riscv32imac-unknown-xous-elf/release/libcrux-baosec`, for L in 0, 1,
+2, 3, s and z.
+
+Then put the six ELFs in one image with `cargo xtask app-image libcrux-o0:<ELF> ...
+libcrux-oz:<ELF>` in a xous-core that your Precursor's loader accepts, and flash only the kernel
+with `usb_update.py -k xous.img`. Ours used xous-core 9def760e2 (`tunnell/xous-core`, branch
+`sigchat-integration`), the kernel the Precursor already ran, with `--kernel-feature big-heap
+--gdb-stub --git-describe v0.9.14-0-gd6be7b4 --git-rev d6be7b4`; the last two pin the version
+that xtask otherwise takes from `git describe`, which fails on a tag such as `xas-v0.4`. The
+results come out on the console UART, starting 30 s after the programs start, one level every
+120 s, and again every 720 s.
+
 ## Possible extensions
 
 Take the encapsulation seed from the serial port, so that a changed input gives a changed
